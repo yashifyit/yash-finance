@@ -1,3 +1,5 @@
+import { label } from '@/lib/language';
+import { money } from '@/lib/ledger';
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
@@ -10,7 +12,7 @@ export function SpendingDonut({ month }: { month?: Date }) {
   const { settings } = useSettings();
   
   const isLoading = transactionsLoading || categoriesLoading;
-  const currencySymbol = settings?.currency_symbol || '₹';
+
 
   // Calculate spending by category
   const categorySpending = transactions
@@ -21,17 +23,22 @@ export function SpendingDonut({ month }: { month?: Date }) {
       return acc;
     }, {} as Record<string, number>);
 
-  const chartData = Object.entries(categorySpending)
+  const groups = Object.entries(categorySpending)
     .map(([catId, amount]) => {
       const category = categories.find(c => c.id === catId);
       return {
-        name: category?.name || 'Other',
+        name: category?.name || 'Uncategorized',
         value: amount,
         color: category?.color || '#6B7280',
       };
     })
     .sort((a, b) => b.value - a.value)
-    .slice(0, 6);
+    ;
+  const chartData = groups.length <= 6 ? groups : [...groups.slice(0, 5), {
+    name: 'Remaining categories',
+    color: '#64748b',
+    value: groups.slice(5).reduce((sum, item) => sum + item.value, 0),
+  }];
 
   if (isLoading) {
     return <SkeletonDonut />;
@@ -41,7 +48,7 @@ export function SpendingDonut({ month }: { month?: Date }) {
     return (
       <div className="flex flex-col items-center justify-center py-12 text-center">
         <div className="h-48 w-48 rounded-full bg-muted flex items-center justify-center mb-4">
-          <p className="text-muted-foreground">No data</p>
+          <p className="text-muted-foreground">{label('No data', 'कोई डेटा नहीं')}</p>
         </div>
       </div>
     );
@@ -49,6 +56,7 @@ export function SpendingDonut({ month }: { month?: Date }) {
 
   return (
     <div className="relative">
+      <div className="relative">
       <ResponsiveContainer width="100%" height={220}>
         <PieChart>
           <Pie
@@ -70,12 +78,13 @@ export function SpendingDonut({ month }: { month?: Date }) {
 
       {/* Center Text */}
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <p className="text-sm text-muted-foreground">Total Spent</p>
+        <p className="text-sm text-muted-foreground">{label('Total Spent', 'कुल खर्च')}</p>
         <p className="text-2xl font-bold text-foreground">
-          {currencySymbol}{totals.expenses.toLocaleString('en-IN')}
+          {money(totals.expenses, settings?.currency)}
         </p>
       </div>
 
+      </div>
       {/* Legend */}
       <div className="mt-4 grid grid-cols-2 gap-2 px-4">
         {chartData.map((item) => (
@@ -86,7 +95,7 @@ export function SpendingDonut({ month }: { month?: Date }) {
             />
             <span className="text-sm text-muted-foreground truncate">{item.name}</span>
             <span className="text-sm font-medium text-foreground ml-auto">
-              {currencySymbol}{item.value.toLocaleString('en-IN')}
+              {money(item.value, settings?.currency)}
             </span>
           </div>
         ))}

@@ -1,5 +1,4 @@
 import { filterTransactions } from '../transactionFilters';
-// @ts-ignore -- bun's built-in test runner has no type declarations in this project
 import { expect, test } from 'bun:test';
 
 const rows = [

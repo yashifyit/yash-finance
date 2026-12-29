@@ -4,6 +4,8 @@ export interface FilterableTransaction {
   type: 'income' | 'expense';
   category_id: string | null;
   note: string | null;
+  merchant?: string | null;
+  tags?: string[];
   categories?: { name?: string | null } | null;
 }
 
@@ -29,7 +31,7 @@ export function filterTransactions<T extends FilterableTransaction>(
     if (type !== 'all' && t.type !== type) return false;
     if (categoryId !== 'all' && (t.category_id || 'uncategorized') !== categoryId) return false;
     if (query) {
-      const haystack = `${t.note ?? ''} ${t.categories?.name ?? 'uncategorized'}`.toLowerCase();
+      const haystack = `${t.merchant ?? ''} ${t.tags?.join(' ') ?? ''} ${t.note ?? ''} ${t.categories?.name ?? 'uncategorized'}`.toLowerCase();
       if (!haystack.includes(query)) return false;
     }
     return true;

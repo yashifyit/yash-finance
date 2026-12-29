@@ -1,3 +1,6 @@
+import { label } from '@/lib/language';
+import { CategoryReview } from '@/components/CategoryReview';
+import { money } from '@/lib/ledger';
 import { useMemo, useState } from 'react';
 import { BottomNav } from '@/components/BottomNav';
 import { AddTransactionSheet } from '@/components/AddTransactionSheet';
@@ -22,10 +25,14 @@ export default function AnalyticsPage() {
   const [typeFilter, setTypeFilter] = useState<TransactionTypeFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
   
+  const [history, setHistory] = useState(false);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const { transactions: ledger, isLoading: loadingLedger, isError: ledgerError, refetch: reloadLedger } = useTransactions(selectedMonth, history);
   const { transactions, isLoading, totals, isError: transactionsError, refetch: retryTransactions } = useTransactions(selectedMonth);
   const { categories, isError: categoriesError, refetch: retryCategories } = useCategories();
   const { settings, isError: settingsError, refetch: retrySettings } = useSettings();
-  const currencySymbol = settings?.currency_symbol || '₹';
+
 
   // Calculate category budget usage
   const categorySpending = transactions
@@ -36,7 +43,10 @@ export default function AnalyticsPage() {
       return acc;
     }, {} as Record<string, number>);
 
-  const categoriesWithSpending = categories.map(cat => ({
+  const categoriesWithSpending = categories.map(category => ({
+    ...category,
+    budget_limit: settings?.allocations?.[format(selectedMonth, 'yyyy-MM')]?.[category.id] ?? category.budget_limit,
+  })).map(cat => ({
     ...cat,
     spent: categorySpending[cat.id] || 0,
     percentage: cat.budget_limit 
@@ -44,14 +54,17 @@ export default function AnalyticsPage() {
       : 0,
   })).sort((a, b) => b.spent - a.spent);
 
-  const filtersActive = search.trim() !== '' || typeFilter !== 'all' || categoryFilter !== 'all';
+  const filtersActive = history || search.trim() !== '' || typeFilter !== 'all' || categoryFilter !== 'all';
 
   const filteredTransactions = useMemo(
-    () => filterTransactions(transactions, { search, type: typeFilter, categoryId: categoryFilter }),
-    [transactions, search, typeFilter, categoryFilter]
+    () => filterTransactions(ledger.filter(row => !history || ((!from || row.date >= from) && (!to || row.date <= to))), { search, type: typeFilter, categoryId: categoryFilter }),
+    [ledger, history, from, to, search, typeFilter, categoryFilter]
   );
 
   const clearFilters = () => {
+    setHistory(false);
+    setFrom('');
+    setTo('');
     setSearch('');
     setTypeFilter('all');
     setCategoryFilter('all');
@@ -62,13 +75,13 @@ export default function AnalyticsPage() {
       {/* Header */}
       <header className="px-5 pt-safe-top pb-4">
         <div className="flex items-center justify-between pt-4">
-          <h1 className="text-2xl font-bold text-foreground">Analytics</h1>
+          <h1 className="text-2xl font-bold text-foreground">{label('Analytics', 'विश्लेषण')}</h1>
         </div>
 
         {/* Month Selector */}
         <div className="flex items-center justify-center gap-4 mt-4">
           <button
-            onClick={() => setSelectedMonth(subMonths(selectedMonth, 1))}
+            aria-label="Previous month" onClick={() => setSelectedMonth(subMonths(selectedMonth, 1))}
             className="p-2 rounded-full hover:bg-muted transition-colors"
           >
             <ChevronLeft className="h-5 w-5" />
@@ -79,7 +92,7 @@ export default function AnalyticsPage() {
           <button
             onClick={() => setSelectedMonth(addMonths(selectedMonth, 1))}
             className="p-2 rounded-full hover:bg-muted transition-colors"
-            disabled={format(selectedMonth, 'yyyy-MM') === format(new Date(), 'yyyy-MM')}
+            aria-label="Next month" disabled={format(selectedMonth, 'yyyy-MM') === format(new Date(), 'yyyy-MM')}
           >
             <ChevronRight className={cn(
               'h-5 w-5',
@@ -90,21 +103,21 @@ export default function AnalyticsPage() {
       </header>
 
       <main className="px-5 space-y-6">
-        {transactionsError || categoriesError || settingsError ? (
-          <ErrorState onRetry={() => Promise.all([retryTransactions(), retryCategories(), retrySettings()])} />
+        {ledgerError || transactionsError || categoriesError || settingsError ? (
+          <ErrorState onRetry={() => Promise.all([reloadLedger(), retryTransactions(), retryCategories(), retrySettings()])} />
         ) : (
           <>
         {/* Donut Chart */}
         <section className="bg-card rounded-2xl shadow-premium p-4">
-          <h2 className="text-lg font-semibold text-foreground mb-2">Spending by Category</h2>
+          <h2 className="text-lg font-semibold text-foreground mb-2">{label('Spending by Category', 'श्रेणी के अनुसार खर्च')}</h2>
           <SpendingDonut month={selectedMonth} />
         </section>
 
         {/* Category Budget Progress */}
         <section>
-          <h2 className="text-lg font-semibold text-foreground mb-3">Category Breakdown</h2>
+          <h2 className="text-lg font-semibold text-foreground mb-3">{label('Category Breakdown', 'श्रेणीवार विवरण')}</h2>
           <div className="space-y-3">
-            {categoriesWithSpending.slice(0, 6).map((category) => (
+            {categoriesWithSpending.map((category) => (
               <div 
                 key={category.id}
                 className="bg-card rounded-2xl p-4 shadow-premium"
@@ -118,10 +131,10 @@ export default function AnalyticsPage() {
                     <span className="font-medium text-foreground">{category.name}</span>
                   </div>
                   <span className="font-semibold text-foreground">
-                    {currencySymbol}{category.spent.toLocaleString('en-IN')}
+                    {money(category.spent, settings?.currency)}
                   </span>
                 </div>
-                {category.budget_limit && (
+                {category.budget_limit > 0 && (
                   <>
                     <div className="h-2 bg-muted rounded-full overflow-hidden">
                       <div 
@@ -136,7 +149,7 @@ export default function AnalyticsPage() {
                       />
                     </div>
                     <p className="text-xs text-muted-foreground mt-1">
-                      {category.percentage.toFixed(0)}% of {currencySymbol}{Number(category.budget_limit).toLocaleString('en-IN')} budget
+                      {category.percentage.toFixed(0)}% of {money(Number(category.budget_limit), settings?.currency)} budget
                     </p>
                   </>
                 )}
@@ -145,19 +158,23 @@ export default function AnalyticsPage() {
           </div>
         </section>
 
-        {/* All Transactions */}
+        <CategoryReview key={format(selectedMonth, 'yyyy-MM')} rows={transactions} categories={categories} currency={settings?.currency} />
         <section>
-          <h2 className="text-lg font-semibold text-foreground mb-3">All Transactions</h2>
+          <h2 className="text-lg font-semibold text-foreground mb-3">{label('All Transactions', 'सभी लेनदेन')}</h2>
 
-          {/* Search + filters */}
+          <label><input type="checkbox" checked={history} onChange={e => setHistory(e.target.checked)} /> All dates</label>
+          {history && <div className="flex gap-2 my-3">
+            <Input aria-label="From date" type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} />
+            <Input aria-label="Through date" type="date" value={to} min={from} onChange={e => setTo(e.target.value)} />
+          </div>}
           <div className="space-y-3 mb-3">
             <div className="relative">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search note or category"
-                aria-label="Search transactions by note or category"
+                placeholder="Search note, category, merchant or tag"
+                aria-label="Search transactions by note, category, merchant or tag"
                 className="pl-10 pr-10 h-11 bg-card border-0 shadow-premium rounded-2xl"
               />
               {search && (
@@ -182,8 +199,8 @@ export default function AnalyticsPage() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All types</SelectItem>
-                  <SelectItem value="income">Income</SelectItem>
-                  <SelectItem value="expense">Expense</SelectItem>
+                  <SelectItem value="income">{label('Income', 'आय')}</SelectItem>
+                  <SelectItem value="expense">{label('Expense', 'खर्च')}</SelectItem>
                 </SelectContent>
               </Select>
 
@@ -196,6 +213,7 @@ export default function AnalyticsPage() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All categories</SelectItem>
+                  <SelectItem value="uncategorized">Uncategorized</SelectItem>
                   {categories.map((category) => (
                     <SelectItem key={category.id} value={category.id}>
                       {category.name}
@@ -208,7 +226,7 @@ export default function AnalyticsPage() {
             {filtersActive && (
               <div className="flex items-center justify-between px-1">
                 <p className="text-xs text-muted-foreground">
-                  {filteredTransactions.length} of {transactions.length} shown
+                  {filteredTransactions.length} of {ledger.length} shown
                 </p>
                 <button
                   type="button"
@@ -222,7 +240,7 @@ export default function AnalyticsPage() {
           </div>
 
           <div className="bg-card rounded-2xl shadow-premium overflow-hidden">
-            {filtersActive && !isLoading && filteredTransactions.length === 0 ? (
+            {filtersActive && !loadingLedger && filteredTransactions.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-12 text-center px-5">
                 <div className="h-16 w-16 rounded-full bg-muted flex items-center justify-center mb-4">
                   <Search className="h-6 w-6 text-muted-foreground" />
@@ -235,7 +253,7 @@ export default function AnalyticsPage() {
             ) : (
               <TransactionList
                 transactions={filteredTransactions}
-                isLoading={isLoading}
+                isLoading={loadingLedger}
                 showDate
                 onTransactionClick={(transaction) => {
                   setEditingTransaction(transaction);

@@ -1,3 +1,4 @@
+import { get, keys, delMany } from 'idb-keyval';
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
@@ -60,7 +61,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
-    await supabase.auth.signOut();
+    if (user) {
+      const pending = await get<unknown[]>('queue:' + user.id);
+      if (pending?.length) throw new Error('Sync pending entries before signing out.');
+      const local = await keys();
+      await delMany(local.filter(key => String(key).startsWith('snapshot:' + user.id + ':')));
+    }
+    const { error } = await supabase.auth.signOut();
+    if (error) throw error;
   };
 
   return (

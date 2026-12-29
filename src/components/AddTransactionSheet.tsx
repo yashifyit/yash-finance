@@ -1,3 +1,9 @@
+import { label } from '@/lib/language';
+import { money } from '@/lib/ledger';
+import { Receipt } from './Receipt';
+import { VoiceInput } from './VoiceInput';
+import { useAccounts } from '@/hooks/useAccounts';
+import { quickEntry } from '@/lib/quickEntry';
 import { useState, useEffect } from 'react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
@@ -8,7 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useCategories } from '@/hooks/useCategories';
 import { useTransactions, TransactionWithCategory } from '@/hooks/useTransactions';
 import { useSettings } from '@/hooks/useSettings';
-import { getIconComponent } from '@/lib/constants';
+import { CURRENCIES, getIconComponent } from '@/lib/constants';
 import { format, parseISO } from 'date-fns';
 import { toast as sonnerToast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
@@ -20,16 +26,26 @@ import { transactionSchema, validateInput } from '@/lib/validations';
 import { calculateExpenseBudgetWarnings } from '@/lib/budgetWarnings';
 
 interface AddTransactionSheetProps {
+  initialText?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   editTransaction?: TransactionWithCategory | null;
 }
 
-export function AddTransactionSheet({ open, onOpenChange, editTransaction }: AddTransactionSheetProps) {
+export function AddTransactionSheet({ initialText, open, onOpenChange, editTransaction }: AddTransactionSheetProps) {
   const [type, setType] = useState<'expense' | 'income'>('expense');
   const [amount, setAmount] = useState('');
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [date, setDate] = useState<Date>(new Date());
+  const { data: accounts = [] } = useAccounts();
+  const [account, setAccount] = useState('');
+  const [description, setDescription] = useState('');
+  const [foreign, setForeign] = useState('');
+  const [rate, setRate] = useState('');
+  const converted = foreign ? Math.round(Number(amount) * Number(rate) * 100) / 100 : Number(amount);
+  const [repeat, setRepeat] = useState('');
+  const [merchant, setMerchant] = useState('');
+  const [tags, setTags] = useState('');
   const [note, setNote] = useState('');
 
   const { categories, isLoading: categoriesLoading } = useCategories();
@@ -38,43 +54,73 @@ export function AddTransactionSheet({ open, onOpenChange, editTransaction }: Add
   const { settings } = useSettings();
   const currencySymbol = settings?.currency_symbol || '₹';
 
-  const isEditMode = !!editTransaction;
+  const [copy, setCopy] = useState(false);
+  const isEditMode = !!editTransaction && !copy;
+  const favorites = new Set(settings?.starter_categories);
+  const sortedCategories = [...categories].sort((a,b) => Number(favorites.has(b.id)) - Number(favorites.has(a.id)));
   const selectedCategory = categories.find((category) => category.id === categoryId);
   const budgetWarnings = type === 'expense' && !transactionsLoading
     ? calculateExpenseBudgetWarnings({
         transactions,
-        amount: Number(amount),
+        amount: converted,
         categoryId,
-        categoryBudgetLimit: selectedCategory?.budget_limit ?? null,
-        monthlyBudgetLimit: settings?.monthly_budget ?? null,
-        excludeTransactionId: editTransaction?.id,
+        categoryBudgetLimit: settings?.allocations?.[format(date, "yyyy-MM")]?.[categoryId] ?? selectedCategory?.budget_limit ?? null,
+        monthlyBudgetLimit: settings?.budget_plan?.[format(date, 'yyyy-MM')] ?? settings?.monthly_budget ?? null,
+        excludeTransactionId: isEditMode ? editTransaction.id : undefined,
       })
     : [];
 
   // Populate form when editing
   useEffect(() => {
+    setCopy(false);
+    setAccount(editTransaction?.account_id || '');
+    setRepeat('');
+    setDescription('');
     if (editTransaction) {
       setType(editTransaction.type as 'expense' | 'income');
-      setAmount(String(editTransaction.amount));
+      setAmount(String(editTransaction.original_amount ?? editTransaction.amount));
+      setRate(String(editTransaction.conversion_rate ?? ''));
+      setForeign(editTransaction.original_currency ?? '');
       setCategoryId(editTransaction.category_id);
       setDate(parseISO(editTransaction.date));
+      setMerchant(editTransaction.merchant || '');
+      setTags(editTransaction.tags?.join(', ') || '');
       setNote(editTransaction.note || '');
     } else {
       resetForm();
+      const draft = initialText && quickEntry(initialText, new Date());
+      if (draft) {
+        setType(draft.type);
+        setAmount(String(draft.amount));
+        setDate(parseISO(draft.date));
+        setMerchant(draft.merchant);
+        setNote(draft.note);
+      }
     }
-  }, [editTransaction]);
+  }, [editTransaction, initialText, open]);
 
   const handleSubmit = () => {
-    const parsedAmount = parseFloat(amount);
+    if (foreign && (!(Number(rate)>0) || !(Number(amount)>0))) {
+      toast({ title: 'Enter a positive amount and exchange rate', variant:'destructive' });
+      return;
+    }
+    const parsedAmount = converted;
     
     const transactionData = {
       type,
       amount: parsedAmount,
+      original_amount: foreign ? Number(amount) : null,
+      original_currency: foreign || null,
+      conversion_rate: foreign ? Number(rate) : null,
       category_id: categoryId,
       date: format(date, 'yyyy-MM-dd'),
+      ...(!isEditMode && repeat ? { repeat_frequency: repeat } : {}),
+      account_id: account || null,
+      merchant: merchant.trim() || null,
+      tags: [...new Set(tags.split(',').map(tag => tag.trim()).filter(Boolean))],
       note: note.trim() || null,
-      is_recurring: false,
-      recurring_id: null,
+      is_recurring: isEditMode && editTransaction.is_recurring,
+      recurring_id: isEditMode ? editTransaction.recurring_id : null,
     };
 
     const validation = validateInput(transactionSchema, transactionData);
@@ -119,10 +165,10 @@ export function AddTransactionSheet({ open, onOpenChange, editTransaction }: Add
           action: {
             label: 'Undo',
             onClick: async () => {
-              const { categories: _c, ...row } = original as any;
+              const { categories: _c, ...row } = original;
               const { error } = await supabase
                 .from('transactions')
-                .insert({ ...row, device_id: row.device_id ?? row.user_id } as any);
+                .insert({ ...row, device_id: row.user_id });
               if (error) {
                 sonnerToast.error('Could not restore transaction');
               } else {
@@ -142,9 +188,16 @@ export function AddTransactionSheet({ open, onOpenChange, editTransaction }: Add
   };
 
   const resetForm = () => {
+    setForeign('');
+    setRate('');
     setAmount('');
     setCategoryId(null);
     setDate(new Date());
+    setRepeat('');
+    setDescription('');
+    setAccount('');
+    setMerchant('');
+    setTags('');
     setNote('');
     setType('expense');
   };
@@ -159,7 +212,23 @@ export function AddTransactionSheet({ open, onOpenChange, editTransaction }: Add
         </SheetHeader>
 
         <div className="space-y-6 overflow-y-auto flex-1 pb-safe-bottom-4">
-          {/* Type Toggle */}
+          {!isEditMode && <details>
+            <summary>Quick entry or paste a payment SMS</summary>
+            <Textarea className="my-2" aria-label="Payment description" value={description}
+              placeholder="Spent 250 on dinner yesterday" onChange={e => setDescription(e.target.value)} />
+            <Button variant="outline" onClick={() => {
+              const draft = quickEntry(description, new Date());
+              if (!draft) return toast({title: 'Specify one payment and whether you paid or received it.'});
+              setAmount(String(draft.amount));
+              setDate(parseISO(draft.date));
+              setType(draft.type);
+              setMerchant(draft.merchant);
+              setNote(draft.note);
+              setDescription('');
+              toast({title: 'Review amount, date and category before saving.'});
+            }}>Fill draft</Button>
+            <VoiceInput onText={setDescription} />
+          </details>}
           <div className="flex gap-2 p-1 bg-muted rounded-xl">
             <button
               onClick={() => setType('expense')}
@@ -187,13 +256,13 @@ export function AddTransactionSheet({ open, onOpenChange, editTransaction }: Add
 
           {/* Amount Input */}
           <div className="space-y-2">
-            <label className="text-sm font-medium text-muted-foreground">Amount</label>
+            <label className="text-sm font-medium text-muted-foreground">{label('Amount', 'राशि')}</label>
             <div className="relative">
               <span className="absolute left-4 top-1/2 -translate-y-1/2 text-3xl font-light text-muted-foreground">
-                {currencySymbol}
+                {foreign || currencySymbol}
               </span>
               <Input
-                type="number"
+                id="entry-amount" aria-label="Amount" type="number"
                 inputMode="decimal"
                 placeholder="0"
                 min="0.01"
@@ -206,11 +275,24 @@ export function AddTransactionSheet({ open, onOpenChange, editTransaction }: Add
             </div>
           </div>
 
+          <details open={!!foreign || undefined}>
+            <summary>Foreign currency</summary>
+            <select className="bg-card my-2" value={foreign} aria-label="Original currency" onChange={e => setForeign(e.target.value)}>
+              <option value="">Home currency</option>
+              {CURRENCIES.map(c => <option key={c.code}>{c.code}</option>)}
+            </select>
+            {foreign && <>
+              <label>Rate in {settings?.currency} per {foreign}
+                <Input type="number" min="0" step="any" value={rate} onChange={e => setRate(e.target.value)} />
+              </label>
+              <p>Recorded value {money(converted, settings?.currency)}. Recurring entries use this fixed home amount.</p>
+            </>}
+          </details>
           {budgetWarnings.length > 0 && (
             <div className="space-y-2" aria-live="polite">
               {budgetWarnings.map((warning) => {
                 const label = warning.type === 'category' ? 'Category budget' : 'Monthly budget';
-                const remainingText = `${currencySymbol}${warning.remaining.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+                const remainingText = money(warning.remaining, settings?.currency);
                 return (
                   <div key={warning.type} role="status" className="flex items-start gap-2 rounded-lg border border-border bg-muted p-3 text-sm text-foreground">
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
@@ -226,7 +308,7 @@ export function AddTransactionSheet({ open, onOpenChange, editTransaction }: Add
 
           {/* Category Selector */}
           <div className="space-y-3">
-            <label className="text-sm font-medium text-muted-foreground">Category</label>
+            <label className="text-sm font-medium text-muted-foreground">{label('Category', 'श्रेणी')}</label>
             {categoriesLoading ? (
               <div className="grid grid-cols-4 gap-3">
                 {Array.from({ length: 6 }).map((_, i) => (
@@ -235,7 +317,7 @@ export function AddTransactionSheet({ open, onOpenChange, editTransaction }: Add
               </div>
             ) : (
               <div className="grid grid-cols-4 gap-3">
-                {categories.map((category) => {
+                {sortedCategories.map((category) => {
                   const IconComponent = getIconComponent(category.icon);
                   const isSelected = categoryId === category.id;
 
@@ -279,7 +361,7 @@ export function AddTransactionSheet({ open, onOpenChange, editTransaction }: Add
 
           {/* Date Picker */}
           <div className="space-y-2">
-            <label className="text-sm font-medium text-muted-foreground">Date</label>
+            <label className="text-sm font-medium text-muted-foreground">{label('Date', 'तारीख')}</label>
             <Popover>
               <PopoverTrigger asChild>
                 <Button
@@ -302,11 +384,23 @@ export function AddTransactionSheet({ open, onOpenChange, editTransaction }: Add
             </Popover>
           </div>
 
-          {/* Note */}
+          {!isEditMode && <label className="block">Repeat
+            <select className="p-2 ml-3 bg-muted rounded-lg" value={repeat} onChange={e => setRepeat(e.target.value)}>
+              <option value="">Once</option>
+              {['daily','weekly','monthly','yearly'].map(value => <option key={value}>{value}</option>)}
+            </select>
+            {repeat && <p className="text-xs">Save the first entry now. Future entries post automatically at 00:05 UTC on each due date.</p>}
+          </label>}
+          <select className="bg-card w-full p-2" aria-label="Account" value={account} onChange={e => setAccount(e.target.value)}>
+            <option value="">Unassigned account</option>
+            {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+          <Input aria-label="Merchant or payee"   placeholder="Merchant or payee" value={merchant} onChange={e => setMerchant(e.target.value)} />
+          <Input aria-label="Tags" placeholder="Tags, separated by commas" value={tags} onChange={e => setTags(e.target.value)} />
           <div className="space-y-2">
-            <label className="text-sm font-medium text-muted-foreground">Note (optional)</label>
+            <label className="text-sm font-medium text-muted-foreground">{label('Note (optional)', 'नोट (वैकल्पिक)')}</label>
             <Textarea
-              placeholder="Add a note..."
+              aria-label="Note" placeholder="Add a note..."
               value={note}
               onChange={(e) => setNote(e.target.value)}
               maxLength={500}
@@ -314,7 +408,7 @@ export function AddTransactionSheet({ open, onOpenChange, editTransaction }: Add
             />
           </div>
 
-          {/* Action Buttons */}
+          {isEditMode && <Receipt owner={editTransaction.user_id} transaction={editTransaction.id} />}
           <div className="space-y-3">
             <Button 
               onClick={handleSubmit}
@@ -327,9 +421,14 @@ export function AddTransactionSheet({ open, onOpenChange, editTransaction }: Add
               }
             </Button>
 
+            {isEditMode && <Button variant="secondary" disabled={isAdding} onClick={() => {
+              setCopy(true);
+              setDate(new Date());
+              document.getElementById('entry-amount')?.focus();
+            }}>Use as template</Button>}
             {isEditMode && (
               <Button 
-                onClick={handleDelete}
+                disabled={isAdding} onClick={handleDelete}
                 variant="outline"
                 className="w-full h-12 rounded-xl text-destructive border-destructive/30 hover:bg-destructive/10"
               >

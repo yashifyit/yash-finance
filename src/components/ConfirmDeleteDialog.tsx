@@ -1,3 +1,4 @@
+import { label } from '@/lib/language';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,7 +29,7 @@ export function ConfirmDeleteDialog({ open, onOpenChange, title, description, on
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel>{label('Cancel', 'रद्द करें')}</AlertDialogCancel>
           <AlertDialogAction
             className={buttonVariants({ variant: 'destructive' })}
             onClick={onConfirm}

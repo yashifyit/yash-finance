@@ -1,3 +1,7 @@
+import { label } from '@/lib/language';
+import { GoalHistory } from './GoalHistory';
+import { ErrorState } from './ErrorState';
+import { money } from '@/lib/ledger';
 import { useState } from 'react';
 import { ConfirmDeleteDialog } from '@/components/ConfirmDeleteDialog';
 import { Button } from '@/components/ui/button';
@@ -18,7 +22,7 @@ const GOAL_COLORS = [
 ];
 
 export function SavingsGoalsSection() {
-  const { goals, addGoal, updateGoal, deleteGoal, addToGoal, isAdding, isUpdating, isLoading } = useSavingsGoals();
+  const { goals, addGoal, updateGoal, deleteGoal, addToGoal, isAdding, isUpdating, isLoading, isError, refetch } = useSavingsGoals();
   const [moneyMode, setMoneyMode] = useState<'add' | 'withdraw'>('add');
   const [editingGoal, setEditingGoal] = useState<{ id: string; name: string; target: string; deadline: string } | null>(null);
   const [goalToDelete, setGoalToDelete] = useState<{ id: string; name: string } | null>(null);
@@ -76,7 +80,7 @@ export function SavingsGoalsSection() {
       return;
     }
     addToGoal({ id: selectedGoalId, amount: moneyMode === 'withdraw' ? -amount : amount }, {
-      onError: (e: any) => toast({ title: e?.message || 'Something went wrong', variant: 'destructive' }),
+      onError: (e: Error) => toast({ title: e?.message || 'Something went wrong', variant: 'destructive' }),
       onSuccess: () => {
         toast({ title: moneyMode === 'withdraw' ? 'Money withdrawn' : 'Money added to goal!' });
         setAddMoneyAmount('');
@@ -114,10 +118,11 @@ export function SavingsGoalsSection() {
     setShowAddMoneySheet(true);
   };
 
+  if (isError) return <ErrorState onRetry={refetch} message="Could not load goals." />;
   return (
     <section className="bg-card rounded-2xl shadow-premium overflow-hidden">
       <div className="p-4 border-b border-border flex items-center justify-between">
-        <h2 className="font-semibold text-foreground">Savings Goals</h2>
+        <h2 className="font-semibold text-foreground">{label('Savings Goals', 'बचत के लक्ष्य')}</h2>
         <Button 
           variant="ghost" 
           size="sm"
@@ -150,7 +155,7 @@ export function SavingsGoalsSection() {
                     <div>
                       <p className="font-medium text-foreground">{goal.name}</p>
                       <p className="text-sm text-muted-foreground">
-                        {settings?.currency_symbol}{Number(goal.current_amount).toLocaleString()} / {settings?.currency_symbol}{Number(goal.target_amount).toLocaleString()}
+                        {money(Number(goal.current_amount), settings?.currency)} / {money(Number(goal.target_amount), settings?.currency)}
                       </p>
                     </div>
                   </div>
@@ -192,6 +197,7 @@ export function SavingsGoalsSection() {
                   style={{ '--progress-color': goal.color } as React.CSSProperties}
                 />
                 <p className="text-xs text-muted-foreground mt-1">{progress}% reached</p>
+                <GoalHistory goal={goal} currency={settings?.currency} />
                 {goal.is_completed && (
                   <p className="text-xs text-green-500 mt-1 font-medium">🎉 Goal completed!</p>
                 )}
@@ -283,7 +289,7 @@ export function SavingsGoalsSection() {
           </SheetHeader>
           <div className="space-y-5">
             <div>
-              <label className="text-sm font-medium text-muted-foreground">Amount</label>
+              <label className="text-sm font-medium text-muted-foreground">{label('Amount', 'राशि')}</label>
               <div className="relative mt-2">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
                   {settings?.currency_symbol || '₹'}

@@ -203,3 +203,16 @@
   pointer-events: none !important;
 }
 
+
+.private-view .recharts-wrapper,
+.private-view meter,
+.private-view input[type=number] {
+  filter: blur(10px);
+}
+.private-view input[type=number]:focus {
+  filter: none;
+}
+@media print {
+  nav, [aria-label="Open spending assistant"] { display: none; }
+  section { break-inside: avoid; }
+}

@@ -1,3 +1,4 @@
+import { label } from '@/lib/language';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -35,9 +36,13 @@ export function UserProfileSection() {
       return;
     }
 
-    updateSettings(profileData);
-    toast({ title: 'Profile updated!' });
-    setShowEditSheet(false);
+    updateSettings(profileData, {
+      onSuccess: () => {
+        toast({ title: 'Profile updated!' });
+        setShowEditSheet(false);
+      },
+      onError: () => toast({ title: 'Could not save profile. Try again.', variant: 'destructive' }),
+    });
   };
 
   const hasProfile = settings?.user_name || settings?.user_age || settings?.user_occupation;
@@ -45,7 +50,7 @@ export function UserProfileSection() {
   return (
     <section className="bg-card rounded-2xl shadow-premium overflow-hidden">
       <div className="p-4 border-b border-border flex items-center justify-between">
-        <h2 className="font-semibold text-foreground">Profile</h2>
+        <h2 className="font-semibold text-foreground">{label('Profile', 'प्रोफ़ाइल')}</h2>
         <Button 
           variant="ghost" 
           size="sm"

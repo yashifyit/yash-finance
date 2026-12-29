@@ -1,3 +1,14 @@
+import { MonthPlan } from '@/components/MonthPlan';
+import { ReminderPreferences } from '@/components/Reminders';
+import { label } from '@/lib/language';
+import { LockPreference } from '@/components/DeviceLock';
+import { SubscriptionReview } from '@/components/SubscriptionReview';
+import { PlanningTools } from '@/components/PlanningTools';
+import { SharedExpenses } from '@/components/SharedExpenses';
+import { DataExport } from '@/components/DataExport';
+import { StatementImport } from '@/components/StatementImport';
+import { ErrorState } from '@/components/ErrorState';
+import { money, allRows } from '@/lib/ledger';
 import { useState } from 'react';
 import { BottomNav } from '@/components/BottomNav';
 import { AddTransactionSheet } from '@/components/AddTransactionSheet';
@@ -15,7 +26,7 @@ import { CURRENCIES, getIconComponent, CATEGORY_ICONS } from '@/lib/constants';
 import { Moon, Download, RefreshCw, Plus, Trash2, ChevronRight, LogOut, Pencil } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
-import { format, startOfMonth, subMonths } from 'date-fns';
+import { format, endOfMonth, startOfMonth, subMonths } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
 import { buildTransactionsCsv } from '@/lib/csv';
 import { UserProfileSection } from '@/components/UserProfileSection';
@@ -23,9 +34,11 @@ import { SavingsGoalsSection } from '@/components/SavingsGoalsSection';
 import { ConfirmDeleteDialog } from '@/components/ConfirmDeleteDialog';
 
 export default function SettingsPage() {
+  const [review,setReview] = useState(false);
   const [showAddSheet, setShowAddSheet] = useState(false);
   const [showCategorySheet, setShowCategorySheet] = useState(false);
-  const [showRecurringSheet, setShowRecurringSheet] = useState(false);
+  const [planMonth, setPlanMonth] = useState(format(new Date(), 'yyyy-MM'));
+  const [budget, setBudget] = useState<string | null>(null);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryIcon, setNewCategoryIcon] = useState('receipt');
   const [newCategoryColor, setNewCategoryColor] = useState('#6B7280');
@@ -34,9 +47,9 @@ export default function SettingsPage() {
   const [exportRange, setExportRange] = useState<'month' | '3months' | 'all'>('month');
   const [isExporting, setIsExporting] = useState(false);
 
-  const { settings, updateSettings, isLoading } = useSettings();
-  const { categories, addCategory, updateCategory, deleteCategory, isAdding: isAddingCategory, isUpdating: isUpdatingCategory } = useCategories();
-  const { recurringTransactions, deleteRecurring } = useRecurringTransactions();
+  const { settings, updateSettings, isLoading, isUpdating, isError, refetch } = useSettings();
+  const { isError: categoriesError, refetch: reloadCategories, categories, addCategory, updateCategory, deleteCategory, isAdding: isAddingCategory, isUpdating: isUpdatingCategory } = useCategories();
+  const { isError: recurringError, refetch: reloadRecurring, recurringTransactions, updateRecurring, deleteRecurring } = useRecurringTransactions();
   const { transactions } = useTransactions();
   const { signOut, user } = useAuth();
   const [categoryToDelete, setCategoryToDelete] = useState<{ id: string; name: string; count: number | null } | null>(null);
@@ -53,8 +66,11 @@ export default function SettingsPage() {
   };
 
   const handleSignOut = async () => {
-    await signOut();
-    toast({ title: 'Signed out successfully' });
+    try {
+      await signOut();
+    } catch (error) {
+      toast({ title: error instanceof Error ? error.message : 'Sign out failed', variant: 'destructive' });
+    }
   };
 
 
@@ -64,22 +80,21 @@ export default function SettingsPage() {
     try {
       let query = supabase
         .from('transactions')
-        .select('date, type, amount, note, categories ( name )')
+        .select('date, type, amount, note, merchant, tags, categories ( name )', { count: 'exact' })
         .eq('user_id', user.id)
-        .order('date', { ascending: false });
+        .order('date', { ascending: false }).order('id');
       if (exportRange !== 'all') {
         const start = exportRange === 'month'
           ? startOfMonth(new Date())
           : startOfMonth(subMonths(new Date(), 2));
-        query = query.gte('date', format(start, 'yyyy-MM-dd'));
+        query = query.lte('date', format(endOfMonth(new Date()), 'yyyy-MM-dd')).gte('date', format(start, 'yyyy-MM-dd'));
       }
-      const { data, error } = await query;
-      if (error) throw error;
+      const data = await allRows((from, to) => query.range(from, to));
       if (!data || data.length === 0) {
         toast({ title: 'No transactions to export', variant: 'destructive' });
         return;
       }
-      const csv = buildTransactionsCsv(data as any);
+      const csv = buildTransactionsCsv(data);
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -137,6 +152,8 @@ export default function SettingsPage() {
     });
   };
 
+  if (isError || categoriesError) return <><ErrorState onRetry={() => Promise.all([refetch(), reloadCategories()])} /><BottomNav onAddClick={() => setShowAddSheet(true)} /><AddTransactionSheet open={showAddSheet} onOpenChange={setShowAddSheet} /></>;
+
   const COLORS = [
     '#EF4444', '#F59E0B', '#10B981', '#3B82F6', 
     '#8B5CF6', '#EC4899', '#6B7280', '#14B8A6'
@@ -147,7 +164,7 @@ export default function SettingsPage() {
       {/* Header */}
       <header className="px-5 pt-safe-top pb-4">
         <div className="flex items-center justify-between pt-4">
-          <h1 className="text-2xl font-bold text-foreground">Settings</h1>
+          <h1 className="text-2xl font-bold text-foreground">{label('Settings', 'सेटिंग्स')}</h1>
         </div>
       </header>
 
@@ -158,15 +175,20 @@ export default function SettingsPage() {
         {/* Savings Goals */}
         <SavingsGoalsSection />
 
-        {/* Appearance */}
+        <label className="flex justify-between bg-card p-4 rounded-2xl">Language / भाषा
+          <select className="bg-card" value={document.documentElement.lang} onChange={event => {
+            localStorage.setItem('language', event.target.value);
+            location.reload();
+          }}><option value="en">English</option><option value="hi">हिन्दी</option></select>
+        </label>
         <section className="bg-card rounded-2xl shadow-premium overflow-hidden">
           <div className="p-4 border-b border-border">
-            <h2 className="font-semibold text-foreground">Appearance</h2>
+            <h2 className="font-semibold text-foreground">{label('Appearance', 'दिखावट')}</h2>
           </div>
           <div className="p-4 flex items-center justify-between">
             <div className="flex items-center gap-3">
               <Moon className="h-5 w-5 text-muted-foreground" />
-              <span className="font-medium">Dark Mode</span>
+              <span className="font-medium">{label('Dark Mode', 'डार्क मोड')}</span>
             </div>
             <Switch
               checked={settings?.dark_mode || false}
@@ -178,11 +200,11 @@ export default function SettingsPage() {
         {/* Budget & Currency */}
         <section className="bg-card rounded-2xl shadow-premium overflow-hidden">
           <div className="p-4 border-b border-border">
-            <h2 className="font-semibold text-foreground">Budget & Currency</h2>
+            <h2 className="font-semibold text-foreground">{label('Budget & Currency', 'बजट और मुद्रा')}</h2>
           </div>
           <div className="divide-y divide-border">
             <div className="p-4">
-              <label className="text-sm text-muted-foreground mb-2 block">Currency</label>
+              <label className="text-sm text-muted-foreground mb-2 block">{label('Currency', 'मुद्रा')}</label>
               <Select
                 value={settings?.currency || 'INR'}
                 onValueChange={(value) => {
@@ -206,18 +228,29 @@ export default function SettingsPage() {
               </Select>
             </div>
             <div className="p-4">
-              <label className="text-sm text-muted-foreground mb-2 block">Monthly Budget</label>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
-                  {settings?.currency_symbol || '₹'}
-                </span>
-                <Input
-                  type="number"
-                  className="pl-8"
-                  value={settings?.monthly_budget || ''}
-                  onChange={(e) => updateSettings({ monthly_budget: parseFloat(e.target.value) || 0 })}
-                />
-              </div>
+              <p className="text-sm text-muted-foreground mb-4">Changing currency updates the display unit. Stored amounts stay the same.</p>
+              <label htmlFor="budget">{label('Monthly budget', 'मासिक बजट')}</label>
+              <form className="space-y-2" onSubmit={event => {
+                event.preventDefault();
+                if (budget === null || isUpdating) return;
+                updateSettings({ monthly_budget: Number(budget) }, {
+                  onSuccess: () => setBudget(null),
+                  onError: () => toast({ title: 'Budget save failed. Try again.', variant: 'destructive' }),
+                });
+              }}>
+                <Input id="budget" type="number" min="0" max="99999999.99" step="0.01"
+                  placeholder="No monthly budget set" disabled={isUpdating}
+                  value={budget ?? (settings?.monthly_budget || '')} onChange={e => setBudget(e.target.value)} />
+                {budget !== null && <div className="flex gap-2">
+                  <Button disabled={isUpdating}>{Number(budget) ? 'Save' : 'Clear budget'}</Button>
+                  <Button type="button" variant="outline" disabled={isUpdating} onClick={() => setBudget(null)}>{label('Cancel', 'रद्द करें')}</Button>
+                </div>}
+              </form>
+              <details className="mt-4">
+                <summary>Override one month</summary>
+                <Input type="month" aria-label="Budget month" value={planMonth} onChange={e => setPlanMonth(e.target.value)} />
+                {settings && planMonth && <MonthPlan key={planMonth} month={planMonth}/>}
+              </details>
             </div>
           </div>
         </section>
@@ -225,7 +258,7 @@ export default function SettingsPage() {
         {/* Categories */}
         <section className="bg-card rounded-2xl shadow-premium overflow-hidden">
           <div className="p-4 border-b border-border flex items-center justify-between">
-            <h2 className="font-semibold text-foreground">Categories</h2>
+            <h2 className="font-semibold text-foreground">{label('Categories', 'श्रेणियाँ')}</h2>
             <Button 
               variant="ghost" 
               size="sm"
@@ -254,7 +287,7 @@ export default function SettingsPage() {
                       <p className="font-medium text-foreground">{category.name}</p>
                       {category.budget_limit && (
                         <p className="text-xs text-muted-foreground">
-                          Budget: {settings?.currency_symbol}{Number(category.budget_limit).toLocaleString()}
+                          Budget: {money(Number(category.budget_limit), settings?.currency)}
                         </p>
                       )}
                     </div>
@@ -289,7 +322,7 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        {/* Recurring Transactions */}
+        {recurringError ? <ErrorState onRetry={reloadRecurring} /> : recurringTransactions.length > 0 && (
         <section className="bg-card rounded-2xl shadow-premium overflow-hidden">
           <div className="p-4 border-b border-border">
             <h2 className="font-semibold text-foreground">Recurring Transactions</h2>
@@ -305,7 +338,7 @@ export default function SettingsPage() {
                 <div key={rt.id} className="p-4 flex items-center justify-between">
                   <div>
                     <p className="font-medium text-foreground">
-                      {settings?.currency_symbol}{Number(rt.amount).toLocaleString()}
+                      {money(Number(rt.amount), settings?.currency)}
                     </p>
                     <p className="text-sm text-muted-foreground">
                       {rt.frequency} • Next: {format(new Date(rt.next_due_date), 'MMM d')}
@@ -314,6 +347,19 @@ export default function SettingsPage() {
                   <Button
                     variant="ghost"
                     size="icon"
+                    onClick={() => {
+                      const input = window.prompt('Amount for future entries', String(rt.amount));
+                      if (input === null) return;
+                      const amount = Number(input);
+                      if (!(amount > 0 && amount < 10000000)) return toast({title:'Enter a valid amount'});
+                      updateRecurring({id: rt.id, amount}, {onError: () => toast({title:'Could not change schedule'})});
+                    }}>Edit</Button>
+                  <Button variant="ghost"
+                    onClick={() => updateRecurring({ id: rt.id, is_active: !rt.is_active }, {
+                      onError: () => toast({title: 'Schedule update failed'}),
+                    })}
+                  >{rt.is_active ? 'Pause' : 'Resume and catch up'}</Button>
+                  <Button variant="ghost" aria-label="Delete schedule"
                     onClick={() => setRecurringToDelete(rt.id)}
                   >
                     <Trash2 className="h-4 w-4 text-muted-foreground" />
@@ -324,7 +370,21 @@ export default function SettingsPage() {
           )}
         </section>
 
-        {/* Export */}
+        )}
+        <StatementImport />
+        <details className="p-4 rounded-2xl bg-card" onToggle={e => setReview(e.currentTarget.open)}>
+          <summary>Find possible subscriptions</summary>
+          {review && <SubscriptionReview />}
+        </details>
+        <PlanningTools />
+        <SharedExpenses />
+        <LockPreference />
+        <ReminderPreferences />
+        <DataExport />
+        <details className="p-4 rounded-2xl bg-card">
+          <summary>Failed operations on this device</summary>
+          {['save','import','assistant'].map(operation => <p key={operation}>{operation} · {localStorage.getItem('failed-' + operation) || '0'}</p>)}
+        </details>
         <section className="bg-card rounded-2xl shadow-premium overflow-hidden">
           <button
             onClick={() => setShowExportSheet(true)}
@@ -370,7 +430,7 @@ export default function SettingsPage() {
         {/* Account */}
         <section className="bg-card rounded-2xl shadow-premium overflow-hidden">
           <div className="p-4 border-b border-border">
-            <h2 className="font-semibold text-foreground">Account</h2>
+            <h2 className="font-semibold text-foreground">{label('Account', 'खाता')}</h2>
           </div>
           <div className="p-4">
             <p className="text-sm text-muted-foreground mb-3">{user?.email}</p>

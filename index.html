@@ -4,6 +4,8 @@
     <script>
       (function () {
         try {
+          if (localStorage.getItem('language') === 'hi') document.documentElement.lang = 'hi';
+          if (localStorage.getItem('hide-balances') === 'yes') document.documentElement.classList.add('private-view');
           var s = localStorage.getItem('balancio-dark-mode');
           var dark = s === null ? window.matchMedia('(prefers-color-scheme: dark)').matches : s === 'true';
           if (dark) document.documentElement.classList.add('dark');
@@ -11,13 +13,13 @@
       })();
     </script>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     
     <!-- Primary Meta Tags -->
     <title>BALANCIO | Premium Personal Finance</title>
     <meta name="title" content="BALANCIO | Premium Personal Finance" />
     <meta name="description" content="BALANCIO - A minimalist, elegant expense tracker to manage your finances. Track expenses, income, budgets, and get insights." />
-    <meta name="author" content="Lovable" />
+    <meta name="author" content="BALANCIO" />
     <meta name="keywords" content="balancio, expense tracker, budget app, personal finance, money management, income tracker" />
     
     <!-- Theme Color for browser chrome -->
@@ -37,14 +39,14 @@
     <meta property="og:type" content="website" />
     <meta property="og:title" content="BALANCIO | Premium Personal Finance" />
     <meta property="og:description" content="BALANCIO - A minimalist, elegant expense tracker to manage your finances." />
-    <meta property="og:image" content="https://lovable.dev/opengraph-image-p98pqg.png" />
+    <meta property="og:image" content="/pwa-512x512.png" />
     
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:site" content="@Lovable" />
+    <meta name="twitter:site" content="@BALANCIO" />
     <meta name="twitter:title" content="BALANCIO | Premium Personal Finance" />
     <meta name="twitter:description" content="BALANCIO - A minimalist, elegant expense tracker to manage your finances." />
-    <meta name="twitter:image" content="https://lovable.dev/opengraph-image-p98pqg.png" />
+    <meta name="twitter:image" content="/pwa-512x512.png" />
     
     <!-- Favicon -->
     <link rel="icon" type="image/png" href="/favicon.png" />

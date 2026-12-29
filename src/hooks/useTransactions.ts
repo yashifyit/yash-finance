@@ -1,5 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { enqueue, useOfflineLedger } from './useOfflineLedger';
+import { allRows } from '@/lib/ledger';
 import { useAuth } from './useAuth';
 import { startOfMonth, endOfMonth, format } from 'date-fns';
 
@@ -10,6 +12,12 @@ export interface Transaction {
   amount: number;
   category_id: string | null;
   note: string | null;
+  original_amount?: number | null;
+  original_currency?: string | null;
+  conversion_rate?: number | null;
+  account_id?: string | null;
+  merchant?: string | null;
+  tags?: string[];
   date: string;
   is_recurring: boolean;
   recurring_id: string | null;
@@ -17,6 +25,7 @@ export interface Transaction {
 }
 
 export interface TransactionWithCategory extends Transaction {
+  pending?: boolean;
   categories: {
     id: string;
     name: string;
@@ -25,23 +34,22 @@ export interface TransactionWithCategory extends Transaction {
   } | null;
 }
 
-export function useTransactions(month?: Date) {
+export function useTransactions(month?: Date, history = false) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const userId = user?.id;
   const targetMonth = month || new Date();
 
-  const { data: transactions = [], isLoading, isError, refetch } = useQuery({
-    queryKey: ['transactions', userId, format(targetMonth, 'yyyy-MM')],
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['transactions', userId, history ? 'history' : format(targetMonth, 'yyyy-MM')],
     queryFn: async () => {
       if (!userId) return [];
       
       const start = format(startOfMonth(targetMonth), 'yyyy-MM-dd');
       const end = format(endOfMonth(targetMonth), 'yyyy-MM-dd');
       
-      const { data, error } = await supabase
-        .from('transactions')
-        .select(`
+      return allRows((offset, endOffset) => {
+        let query = supabase.from('transactions').select(`
           *,
           categories (
             id,
@@ -49,24 +57,37 @@ export function useTransactions(month?: Date) {
             icon,
             color
           )
-        `)
-        .eq('user_id', userId)
-        .gte('date', start)
-        .lte('date', end)
+        `, { count: 'exact' }).eq('user_id', userId);
+        if (!history) query = query.gte('date', start).lte('date', end);
+        return query
         .order('date', { ascending: false })
-        .order('created_at', { ascending: false });
-      
-      if (error) throw error;
-      return data as TransactionWithCategory[];
+        .order('created_at', { ascending: false })
+        .order('id').range(offset, endOffset);
+      }) as Promise<TransactionWithCategory[]>;
     },
     enabled: !!userId,
   });
 
+  const monthKey = history ? 'history' : format(targetMonth, 'yyyy-MM');
+  const { offline, snapshot, pending } = useOfflineLedger(userId, monthKey, data);
+  const saved = data ?? (offline ? snapshot?.rows : undefined) ?? [];
+  const transactions: TransactionWithCategory[] = [
+    ...pending.filter(row => (history || row.date.startsWith(monthKey)) && !saved.some(item => item.id === row.id))
+      .map(row => ({ ...row, pending: true, categories: null })),
+    ...saved,
+  ];
+
   const addTransaction = useMutation({
+    networkMode: "always",
     mutationFn: async (transaction: Omit<Transaction, 'id' | 'user_id' | 'created_at'>) => {
+      if (!navigator.onLine) {
+        await enqueue({ ...transaction, id: crypto.randomUUID(), created_at: new Date().toISOString(),
+          user_id: userId, device_id: userId });
+        return null;
+      }
       const { data, error } = await supabase
         .from('transactions')
-        .insert({ ...transaction, user_id: userId, device_id: userId } as any)
+        .insert({ ...transaction, user_id: userId, device_id: userId })
         .select(`
           *,
           categories (
@@ -82,6 +103,7 @@ export function useTransactions(month?: Date) {
       return data;
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['recurring_transactions', userId] });
       queryClient.invalidateQueries({ queryKey: ['transactions', userId] });
     },
   });
@@ -100,6 +122,7 @@ export function useTransactions(month?: Date) {
       return data;
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['recurring_transactions', userId] });
       queryClient.invalidateQueries({ queryKey: ['transactions', userId] });
     },
   });
@@ -115,6 +138,7 @@ export function useTransactions(month?: Date) {
       if (error) throw error;
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['recurring_transactions', userId] });
       queryClient.invalidateQueries({ queryKey: ['transactions', userId] });
     },
   });
@@ -135,6 +159,7 @@ export function useTransactions(month?: Date) {
 
   return {
     transactions,
+    offline, lastSync: snapshot?.saved,
     isLoading,
     isError,
     refetch,
@@ -143,6 +168,6 @@ export function useTransactions(month?: Date) {
     addTransaction: addTransaction.mutate,
     updateTransaction: updateTransaction.mutate,
     deleteTransaction: deleteTransaction.mutate,
-    isAdding: addTransaction.isPending,
+    isAdding: addTransaction.isPending || updateTransaction.isPending || deleteTransaction.isPending,
   };
 }

@@ -26,6 +26,7 @@ export default defineConfig(({ mode }) => ({
         orientation: "portrait",
         scope: "/",
         start_url: "/",
+        shortcuts: [{ name: "Add expense", url: "/?add=1" }],
         icons: [
           {
             src: "pwa-192x192.png",

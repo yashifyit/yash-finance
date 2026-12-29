@@ -8,6 +8,11 @@ export interface Settings {
   currency: string;
   currency_symbol: string;
   monthly_budget: number;
+  challenge?: string | null;
+  loan?: {principal:number,rate:number,months:number,first:string} | null;
+  starter_categories?: string[] | null;
+  allocations?: Record<string, Record<string,number>>;
+  budget_plan?: Record<string, number>;
   dark_mode: boolean;
   user_name: string | null;
   user_age: number | null;
@@ -36,7 +41,7 @@ export function useSettings() {
       if (!data) {
         const { data: newSettings, error: insertError } = await supabase
           .from('settings')
-          .insert({ user_id: userId, device_id: userId } as any)
+          .insert({ user_id: userId, device_id: userId })
           .select()
           .single();
         

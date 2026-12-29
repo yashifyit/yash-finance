@@ -42,7 +42,7 @@ export function useCategories() {
         
         const { data: newCategories, error: insertError } = await supabase
           .from('categories')
-          .insert(defaultCats as any)
+          .insert(defaultCats)
           .select();
         
         if (insertError) throw insertError;
@@ -58,7 +58,7 @@ export function useCategories() {
     mutationFn: async (category: Omit<Category, 'id' | 'user_id' | 'is_default'>) => {
       const { data, error } = await supabase
         .from('categories')
-        .insert({ ...category, user_id: userId, device_id: userId } as any)
+        .insert({ ...category, user_id: userId, device_id: userId })
         .select()
         .single();
       
@@ -67,6 +67,7 @@ export function useCategories() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['categories', userId] });
+      queryClient.invalidateQueries({ queryKey: ['transactions', userId] });
     },
   });
 
@@ -85,6 +86,7 @@ export function useCategories() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['categories', userId] });
+      queryClient.invalidateQueries({ queryKey: ['transactions', userId] });
     },
   });
 
@@ -100,6 +102,7 @@ export function useCategories() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['categories', userId] });
+      queryClient.invalidateQueries({ queryKey: ['transactions', userId] });
     },
   });
 

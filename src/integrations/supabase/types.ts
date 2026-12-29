@@ -14,6 +14,42 @@ export type Database = {
   }
   public: {
     Tables: {
+      group_entries: {
+        Row: { id:string,group_id:string,payer:string,description:string,shares:Record<string,number>,created_at:string }
+        Insert: never
+        Update: never
+        Relationships: []
+      }
+      group_members: {
+        Row: { group_id:string,member:string,nickname:string }
+        Insert: never
+        Update: never
+        Relationships: []
+      }
+      expense_groups: {
+        Row: { id:string,owner:string,name:string,currency:string }
+        Insert: never
+        Update: never
+        Relationships: []
+      }
+      goal_history: {
+        Row: { id:string, user_id:string, goal_id:string, amount:number, opening:boolean, created_at:string }
+        Insert: never
+        Update: never
+        Relationships: []
+      }
+      accounts: {
+        Row: { id: string, user_id: string, name: string, kind: string, opening: number }
+        Insert: { name: string, kind: string, opening: number }
+        Update: { name?: string, opening?: number }
+        Relationships: []
+      }
+      transfers: {
+        Row: { id: string, user_id: string, source: string, destination: string, amount: number, created_at: string }
+        Insert: { source: string, destination: string, amount: number }
+        Update: never
+        Relationships: []
+      }
       categories: {
         Row: {
           budget_limit: number | null
@@ -189,6 +225,11 @@ export type Database = {
           dark_mode: boolean | null
           device_id: string
           id: string
+          challenge?: string | null
+          loan?: {principal:number,rate:number,months:number,first:string} | null
+          starter_categories?: string[] | null
+          allocations?: Record<string, Record<string,number>>
+          budget_plan?: Record<string, number>
           monthly_budget: number | null
           updated_at: string | null
           user_age: number | null
@@ -203,6 +244,11 @@ export type Database = {
           dark_mode?: boolean | null
           device_id: string
           id?: string
+          challenge?: string | null
+          loan?: {principal:number,rate:number,months:number,first:string} | null
+          starter_categories?: string[] | null
+          allocations?: Record<string, Record<string,number>>
+          budget_plan?: Record<string, number>
           monthly_budget?: number | null
           updated_at?: string | null
           user_age?: number | null
@@ -217,6 +263,11 @@ export type Database = {
           dark_mode?: boolean | null
           device_id?: string
           id?: string
+          challenge?: string | null
+          loan?: {principal:number,rate:number,months:number,first:string} | null
+          starter_categories?: string[] | null
+          allocations?: Record<string, Record<string,number>>
+          budget_plan?: Record<string, number>
           monthly_budget?: number | null
           updated_at?: string | null
           user_age?: number | null
@@ -235,6 +286,9 @@ export type Database = {
           device_id: string
           id: string
           is_recurring: boolean | null
+          account_id?: string | null
+          merchant: string | null
+          tags?: string[]
           note: string | null
           recurring_id: string | null
           type: string
@@ -249,6 +303,9 @@ export type Database = {
           device_id: string
           id?: string
           is_recurring?: boolean | null
+          account_id?: string | null
+          merchant?: string | null
+          tags?: string[]
           note?: string | null
           recurring_id?: string | null
           type: string
@@ -263,6 +320,9 @@ export type Database = {
           device_id?: string
           id?: string
           is_recurring?: boolean | null
+          account_id?: string | null
+          merchant?: string | null
+          tags?: string[]
           note?: string | null
           recurring_id?: string | null
           type?: string
@@ -284,7 +344,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      restore_records: { Args: {archive:Json,preview:boolean}, Returns:Record<string,{existing:number,missing:number}> }
+      manage_group: { Args: {g:string|null,action:string,label:string,destination:string|null,cents:number,unit:string}, Returns:undefined }
+      account_balances: { Args: Record<string, never>, Returns: {id:string, name:string, balance:number}[] }
+      adjust_goal: { Args: { goal_id: string, delta: number }, Returns: number }
     }
     Enums: {
       [_ in never]: never

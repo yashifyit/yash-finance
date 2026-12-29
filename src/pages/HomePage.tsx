@@ -1,4 +1,9 @@
+import { FirstRun } from '@/components/FirstRun';
+import { Reminders } from '@/components/Reminders';
+import { label } from '@/lib/language';
 import { useState } from 'react';
+import { Upcoming } from '@/components/Upcoming';
+import { Accounts } from '@/components/Accounts';
 import { BalanceCard } from '@/components/BalanceCard';
 import { TransactionList } from '@/components/TransactionList';
 import { BottomNav } from '@/components/BottomNav';
@@ -18,9 +23,10 @@ function getGreeting(): string {
 }
 
 export default function HomePage() {
-  const [showAddSheet, setShowAddSheet] = useState(false);
+  const [hidden, hide] = useState(() => localStorage.getItem('hide-balances') === 'yes');
+  const [showAddSheet, setShowAddSheet] = useState(() => new URLSearchParams(location.search).has('add'));
   const [editingTransaction, setEditingTransaction] = useState<TransactionWithCategory | null>(null);
-  const { transactions, isLoading, isError: transactionsError, refetch: retryTransactions } = useTransactions();
+  const { transactions, offline, lastSync, isLoading, isError: transactionsError, refetch: retryTransactions } = useTransactions();
   const { settings, isError: settingsError, refetch: retrySettings } = useSettings();
 
   const greeting = getGreeting();
@@ -38,24 +44,32 @@ export default function HomePage() {
             </h1>
           </div>
           <div className="h-10 w-10 rounded-full bg-muted flex items-center justify-center">
-            <span className="text-lg">💰</span>
+            <button aria-label={hidden ? 'Show amounts' : 'Hide amounts'} aria-pressed={hidden} onClick={() => {
+              localStorage.setItem('hide-balances', hidden ? 'no' : 'yes');
+              document.documentElement.classList.toggle('private-view', !hidden);
+              hide(!hidden);
+            }}>{hidden ? 'Show' : 'Hide'}</button>
           </div>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="px-5 space-y-6">
+      <main key={String(hidden)} className="px-5 space-y-6">
         {transactionsError || settingsError ? (
           <ErrorState onRetry={() => Promise.all([retryTransactions(), retrySettings()])} />
         ) : (
           <>
+        {offline && <p role="status">Offline · {lastSync ? 'Last sync ' + lastSync : 'No cached month available'}</p>}
         {/* Balance Card */}
         <BalanceCard />
+        <Accounts />
+        <Upcoming />
+        <Reminders />
 
-        {/* Recent Transactions */}
+        {!isLoading && !offline && transactions.length === 0 && <FirstRun onAdd={() => setShowAddSheet(true)}/>}
         <section>
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-lg font-semibold text-foreground">Recent Transactions</h2>
+            <h2 className="text-lg font-semibold text-foreground">{label('Recent Transactions', 'हाल के लेनदेन')}</h2>
             <Link 
               to="/analytics" 
               className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors"

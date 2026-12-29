@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,6 +16,7 @@ const authSchema = z.object({
 });
 
 export default function AuthPage() {
+  const [visible, setVisible] = useState(false);
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -42,6 +44,10 @@ export default function AuthPage() {
       return;
     }
 
+    if (isSignUp && password.length < 8) {
+      toast({ title: 'Use at least eight characters.' });
+      return;
+    }
     setIsLoading(true);
 
     try {
@@ -65,7 +71,7 @@ export default function AuthPage() {
       } else if (isSignUp) {
         toast({
           title: 'Account Created',
-          description: 'Welcome! Your account has been created successfully.',
+          description: (await supabase.auth.getSession()).data.session ? 'Welcome to BALANCIO.' : 'Check your email to confirm your account.',
         });
       }
     } catch (err) {
@@ -96,7 +102,7 @@ export default function AuthPage() {
             <Wallet className="h-8 w-8 text-primary-foreground" />
           </div>
           <h1 className="text-2xl font-semibold text-foreground tracking-tight">
-            Expense Tracker
+            BALANCIO
           </h1>
           <p className="text-sm text-muted-foreground">
             Track your finances with ease
@@ -144,14 +150,14 @@ export default function AuthPage() {
                   <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <Input
                     id="password"
-                    type="password"
+                    type={visible ? 'text' : 'password'}
                     placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="pl-10"
                     disabled={isLoading}
                     required
-                    minLength={6}
+                    minLength={isSignUp ? 8 : 6}
                   />
                 </div>
               </div>
@@ -170,9 +176,27 @@ export default function AuthPage() {
                   isSignUp ? 'Create Account' : 'Sign In'
                 )}
               </Button>
+              <div className="flex justify-between text-sm">
+                <button type="button" onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'} password</button>
+                {!isSignUp && <button type="button" onClick={async () => {
+                  if (!z.string().email().safeParse(email).success) return toast({ title: 'Enter your email first' });
+                  const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin + '/reset' });
+                  toast({ title: error ? 'Could not send reset link. Retry shortly.' : 'Check your email for a reset link' });
+                }}>Forgot password?</button>}
+              </div>
             </form>
 
-            <div className="mt-6 text-center">
+            <Button className="mt-3 w-full" variant="outline" onClick={async () => {
+            const {error} = await supabase.auth.signInWithOAuth({provider:'google',options:{redirectTo:window.location.origin}});
+            if (error) toast({title:error.message});
+          }}>Continue with Google</Button>
+          <Button className="w-full mt-2" disabled={isLoading} variant="secondary" onClick={async () => {
+            setIsLoading(true);
+            const {error} = await supabase.auth.signInAnonymously();
+            if (error) toast({title:'Demo unavailable. Please try again later.'});
+            setIsLoading(false);
+          }}>Try demo</Button>
+          <div className="mt-6 text-center">
               <button
                 type="button"
                 onClick={() => setIsSignUp(!isSignUp)}

@@ -1,3 +1,5 @@
+import { label } from '@/lib/language';
+import { money } from '@/lib/ledger';
 import { TransactionWithCategory } from '@/hooks/useTransactions';
 import { useSettings } from '@/hooks/useSettings';
 import { getIconComponent } from '@/lib/constants';
@@ -21,7 +23,7 @@ export function TransactionList({
   limit
 }: TransactionListProps) {
   const { settings } = useSettings();
-  const currencySymbol = settings?.currency_symbol || '₹';
+
 
   if (isLoading) {
     return <SkeletonList count={limit || 5} />;
@@ -35,7 +37,7 @@ export function TransactionList({
         <div className="h-16 w-16 rounded-full bg-muted flex items-center justify-center mb-4">
           <span className="text-2xl">📝</span>
         </div>
-        <p className="text-muted-foreground font-medium">No transactions yet</p>
+        <p className="text-muted-foreground font-medium">{label('No transactions yet', 'अभी तक कोई लेनदेन नहीं')}</p>
         <p className="text-sm text-muted-foreground mt-1">
           Tap the + button to add your first transaction
         </p>
@@ -51,7 +53,7 @@ export function TransactionList({
 
         return (
           <button
-            key={transaction.id}
+            key={transaction.id} disabled={transaction.pending || !navigator.onLine}
             onClick={() => onTransactionClick?.(transaction)}
             className="w-full flex items-center gap-4 p-4 hover:bg-muted/50 transition-colors text-left"
           >
@@ -75,6 +77,10 @@ export function TransactionList({
               <p className="font-medium text-foreground truncate">
                 {transaction.categories?.name || 'Uncategorized'}
               </p>
+              {transaction.original_currency && <p className="text-xs">Original {money(transaction.original_amount, transaction.original_currency)}</p>}
+              {transaction.pending && <p>Pending sync</p>}
+              {transaction.merchant && <p>{transaction.merchant}</p>}
+              {transaction.tags?.length > 0 && <p className="text-xs">{transaction.tags.join(' · ')}</p>}
               {transaction.note && (
                 <p className="text-sm text-muted-foreground truncate">
                   {transaction.note}
@@ -82,7 +88,7 @@ export function TransactionList({
               )}
               {showDate && (
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  {format(new Date(transaction.date), 'MMM d, yyyy')}
+                  {new Date(transaction.date + 'T00:00:00').toLocaleDateString(document.documentElement.lang === 'hi' ? 'hi-IN' : undefined, {dateStyle:'medium'})}
                 </p>
               )}
             </div>
@@ -92,7 +98,7 @@ export function TransactionList({
               'font-semibold tabular-nums',
               isExpense ? 'text-destructive' : 'text-success'
             )}>
-              {isExpense ? '-' : '+'}{currencySymbol}{Number(transaction.amount).toLocaleString('en-IN')}
+              {isExpense ? '-' : '+'}{money(Number(transaction.amount), settings?.currency)}
             </span>
           </button>
         );

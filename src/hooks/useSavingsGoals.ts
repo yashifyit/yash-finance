@@ -10,6 +10,10 @@ export interface SavingsGoal {
   target_amount: number;
   current_amount: number;
   deadline: string | null;
+  monthly_amount?: number | null;
+  next_contribution?: string | null;
+  funding_account?: string | null;
+  savings_account?: string | null;
   icon: string | null;
   color: string | null;
   is_completed: boolean;
@@ -20,7 +24,7 @@ export function useSavingsGoals() {
   const { user } = useAuth();
   const userId = user?.id;
 
-  const { data: goals = [], isLoading } = useQuery({
+  const { data: goals = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['savings_goals', userId],
     queryFn: async () => {
       if (!userId) return [];
@@ -41,7 +45,7 @@ export function useSavingsGoals() {
     mutationFn: async (goal: Omit<SavingsGoal, 'id' | 'user_id' | 'current_amount' | 'is_completed'>) => {
       const { data, error } = await supabase
         .from('savings_goals')
-        .insert({ ...goal, user_id: userId, device_id: userId } as any)
+        .insert({ ...goal, user_id: userId, device_id: userId })
         .select()
         .single();
       
@@ -94,21 +98,7 @@ export function useSavingsGoals() {
 
   const addToGoal = useMutation({
     mutationFn: async ({ id, amount }: { id: string; amount: number }) => {
-      const goal = goals.find(g => g.id === id);
-      if (!goal) throw new Error('Goal not found');
-      if (amount < 0 && -amount > Number(goal.current_amount)) {
-        throw new Error('Cannot withdraw more than saved');
-      }
-      const change = applyGoalChange(goal.current_amount, goal.target_amount, amount);
-      
-      const { data, error } = await supabase
-        .from('savings_goals')
-        .update(change)
-        .eq('id', id)
-        .eq('user_id', userId)
-        .select()
-        .single();
-      
+      const { data, error } = await supabase.rpc('adjust_goal', { goal_id: id, delta: amount });
       if (error) throw error;
       return data;
     },
@@ -119,7 +109,7 @@ export function useSavingsGoals() {
 
   return {
     goals,
-    isLoading,
+    isLoading, isError, refetch,
     addGoal: addGoal.mutate,
     updateGoal: updateGoal.mutate,
     deleteGoal: deleteGoal.mutate,

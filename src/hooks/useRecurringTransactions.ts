@@ -30,7 +30,7 @@ export function useRecurringTransactions() {
   const { user } = useAuth();
   const userId = user?.id;
 
-  const { data: recurringTransactions = [], isLoading } = useQuery({
+  const { data: recurringTransactions = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['recurring_transactions', userId],
     queryFn: async () => {
       if (!userId) return [];
@@ -59,7 +59,7 @@ export function useRecurringTransactions() {
     mutationFn: async (transaction: Omit<RecurringTransaction, 'id' | 'user_id' | 'last_processed_date' | 'is_active'>) => {
       const { data, error } = await supabase
         .from('recurring_transactions')
-        .insert({ ...transaction, user_id: userId, device_id: userId } as any)
+        .insert({ ...transaction, user_id: userId, device_id: userId })
         .select(`
           *,
           categories (
@@ -114,7 +114,7 @@ export function useRecurringTransactions() {
 
   return {
     recurringTransactions,
-    isLoading,
+    isLoading, isError, refetch,
     addRecurring: addRecurring.mutate,
     updateRecurring: updateRecurring.mutate,
     deleteRecurring: deleteRecurring.mutate,

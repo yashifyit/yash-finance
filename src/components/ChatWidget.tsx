@@ -1,3 +1,6 @@
+import { recordFailure } from '@/lib/diagnostics';
+import { quickEntry } from '@/lib/quickEntry';
+import { AddTransactionSheet } from './AddTransactionSheet';
 import { useState, useEffect, useRef } from 'react';
 import { MessageCircle, X, Send, RotateCcw, Loader2 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -24,6 +27,7 @@ export function ChatWidget() {
   const { user } = useAuth();
   const { settings } = useSettings();
 
+  const [draft, setDraft] = useState('');
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -32,21 +36,35 @@ export function ChatWidget() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
+  const userId = user?.id;
+  const [limit, setLimit] = useState(100);
+  const [hasOlder, setHasOlder] = useState(false);
+  const [unsaved, setUnsaved] = useState<ChatMessage>();
+  const [notice, setNotice] = useState('');
+  const [consent, setConsent] = useState(false);
+
   // Load history when opened
   useEffect(() => {
-    if (!open || !user) return;
+    if (!open || !userId) return;
+    let active = true;
     setLoadingHistory(true);
     supabase
       .from('chat_messages')
       .select('id, role, content')
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: true })
-      .limit(100)
-      .then(({ data }) => {
-        setMessages((data as ChatMessage[]) || []);
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false }).order('id', { ascending: false })
+      .limit(limit + 1)
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) setNotice('Could not load chat history. Reopen to retry.');
+        else {
+          setHasOlder(data.length > limit);
+          setMessages(data.slice(0, limit).reverse() as ChatMessage[]);
+        }
         setLoadingHistory(false);
       });
-  }, [open, user]);
+    return () => { active = false; };
+  }, [open, userId, limit]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
@@ -58,7 +76,11 @@ export function ChatWidget() {
 
   const send = async (text: string) => {
     const question = text.trim();
-    if (!question || streaming || !user) return;
+    if (quickEntry(question, new Date())) {
+      setDraft(question);
+      return;
+    }
+    if (!consent || loadingHistory || !question || streaming || !user) return;
 
     const userMsg: ChatMessage = { role: 'user', content: question };
     setMessages(prev => [...prev, userMsg, { role: 'assistant', content: '' }]);
@@ -66,7 +88,15 @@ export function ChatWidget() {
     setStreaming(true);
 
     // Persist user message
-    supabase.from('chat_messages').insert({ user_id: user.id, role: 'user', content: question }).then(() => {});
+    setNotice('');
+    const saved = await supabase.from('chat_messages').insert({ user_id: user.id, role: 'user', content: question });
+    if (saved.error) {
+      setNotice('Could not save your question. Send again to retry.');
+      setMessages(prev => prev.slice(0, -2));
+      setInput(question);
+      setStreaming(false);
+      return;
+    }
 
     try {
       const history = [...messages, userMsg].slice(-20).map(m => ({ role: m.role, content: m.content }));
@@ -128,16 +158,22 @@ export function ChatWidget() {
       }
 
       if (full) {
-        supabase.from('chat_messages').insert({ user_id: user.id, role: 'assistant', content: full }).then(() => {});
+        const result = await supabase.from('chat_messages').insert({ user_id: user.id, role: 'assistant', content: full });
+        if (result.error) {
+          setUnsaved({role:'assistant', content:full});
+          setNotice('Reply visible here only. Could not save it.');
+        }
       } else {
         throw new Error('Empty reply');
       }
-    } catch (err: any) {
+    } catch (err) {
+      recordFailure('assistant');
+      setInput(question);
       setMessages(prev => {
         const next = [...prev];
         next[next.length - 1] = {
           role: 'assistant',
-          content: `Sorry, I couldn't answer that right now. ${err?.message?.includes('429') ? 'The free AI model is rate-limited — please try again in a moment.' : 'Please try again.'}`,
+          content: err instanceof Error && err.message.startsWith('Daily limit') ? err.message : 'Could not get an answer. Please retry.',
         };
         return next;
       });
@@ -149,7 +185,12 @@ export function ChatWidget() {
 
   const newChat = async () => {
     if (!user) return;
-    await supabase.from('chat_messages').delete().eq('user_id', user.id);
+    if (streaming || loadingHistory) return;
+    const result = await supabase.from('chat_messages').delete().eq('user_id', user.id);
+    if (result.error) return setNotice('Could not clear history.');
+    setUnsaved(undefined);
+    setHasOlder(false);
+    setNotice('');
     setMessages([]);
     inputRef.current?.focus();
   };
@@ -158,19 +199,28 @@ export function ChatWidget() {
 
   return (
     <>
+      {draft && <AddTransactionSheet open initialText={draft} onOpenChange={next => {
+        if (!next) { setDraft(''); setInput(''); }
+      }} />}
       {/* Floating chat button — bottom right, above the bottom nav */}
       {!open && (
         <button
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            if (document.documentElement.classList.contains('private-view')) {
+              window.alert('Show amounts on Home to open spending chat.');
+              return;
+            }
+            setOpen(true);
+          }}
           aria-label="Open spending assistant"
-          className="fixed bottom-24 right-4 z-40 flex items-center justify-center rounded-full bg-foreground text-background shadow-lg transition-transform hover:scale-105 active:scale-95 p-3.5"
+          className="print:hidden fixed bottom-24 right-4 z-40 flex items-center justify-center rounded-full bg-foreground text-background shadow-lg transition-transform hover:scale-105 active:scale-95 p-3.5"
         >
           <MessageCircle className="h-6 w-6" />
         </button>
       )}
 
       {/* Chat window */}
-      {open && (
+      {open && !draft && (
         <div
           className={cn(
             'fixed z-50 flex flex-col border border-border bg-card shadow-2xl',
@@ -193,7 +243,7 @@ export function ChatWidget() {
               </button>
               <button
                 onClick={() => setOpen(false)}
-                aria-label="Close chat"
+                disabled={streaming} aria-label="Close chat"
                 className="rounded-full p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 <X className="h-5 w-5" />
@@ -203,6 +253,14 @@ export function ChatWidget() {
 
           {/* Messages */}
           <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-3">
+            {!consent && <div className="space-y-3 text-sm">Questions, recent chat, monthly category totals, budgets and savings goals go to OpenRouter for answers.
+              <button className="block underline" onClick={() => setConsent(true)}>Continue with assistant</button></div>}
+            {notice && <p role="alert">{notice}</p>}
+            {unsaved && <button className="underline" onClick={async () => {
+              const {error} = await supabase.from('chat_messages').insert({...unsaved,user_id:user.id});
+              if (!error) {setUnsaved(undefined);setNotice('');}
+            }}>Retry saving reply</button>}
+            {hasOlder && <button disabled={streaming} onClick={() => setLimit(value => value + 100)}>Load older messages</button>}
             {loadingHistory ? (
               <div className="flex h-full items-center justify-center">
                 <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
@@ -257,6 +315,10 @@ export function ChatWidget() {
             )}
           </div>
 
+          {consent && !streaming && messages.length > 0 && <div className="flex gap-3 overflow-auto px-4 text-sm">
+            {['Summarize this month vs last month', 'Which categories changed most?'].map(question =>
+              <button className="shrink-0 underline" key={question} onClick={() => send(question)}>{question}</button>)}
+          </div>}
           {/* Composer */}
           <div className="border-t border-border p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             <div className="flex items-end gap-2">
@@ -276,7 +338,7 @@ export function ChatWidget() {
               />
               <button
                 onClick={() => send(input)}
-                disabled={!input.trim() || streaming}
+                disabled={(!consent && !quickEntry(input, new Date())) || loadingHistory || !input.trim() || streaming}
                 aria-label="Send message"
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-opacity disabled:opacity-40"
               >
