@@ -20,6 +20,7 @@ alter table public.accounts enable row level security;
 alter table public.transfers enable row level security;
 create policy account_owner on public.accounts for all to authenticated using (auth.uid()=user_id) with check(auth.uid()=user_id);
 create policy transfer_owner on public.transfers for all to authenticated using (auth.uid()=user_id) with check(auth.uid()=user_id);
+revoke all on public.accounts, public.transfers from anon, authenticated;
 grant select,insert,update on public.accounts to authenticated;
 grant select,insert,delete on public.transfers to authenticated;
 alter table public.transactions add column account_id uuid,

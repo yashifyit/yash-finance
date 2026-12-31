@@ -26,3 +26,8 @@ dist-ssr
 .env
 .env.*
 !.env.example
+
+# Local Supabase state and private database backups
+supabase/.temp/
+.local-backups/
+*.backup

@@ -1,1 +1,2 @@
-project_id = "xzfbgnyqhmoeoowcxzhy"
+# Local stack name. Hosted commands use the Supabase CLI project link.
+project_id = "balancio"
